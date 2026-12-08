@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime
+from io import BytesIO
 
 st.set_page_config(
     page_title="Panel Unificado · HAINTECH",
@@ -884,6 +885,155 @@ def _seg_proc_event(event, kp, dim, val_key="y", key_suffix=None):
     return True
 
 
+def build_excel_seguimiento(df_xf: pd.DataFrame, label: str) -> bytes:
+    """Genera un Excel multi-hoja: Totalizado + una hoja por tipo de Gestión."""
+    from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+
+    def _fill(hex_color: str):
+        return PatternFill("solid", fgColor=hex_color.lstrip("#"))
+
+    HDR_FONT  = Font(bold=True, color="FFFFFF", size=10)
+    CELL_FONT = Font(size=9)
+    CENTER    = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    LEFT      = Alignment(horizontal="left",   vertical="center", wrap_text=True)
+    THIN      = Side(style="thin", color="CCCCCC")
+    BORDER    = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+
+    def _write_df(ws, df, start_row=1, header_color="1D6FE8"):
+        fill = _fill(header_color)
+        for ci, col in enumerate(df.columns, 1):
+            c = ws.cell(row=start_row, column=ci, value=col)
+            c.fill = fill; c.font = HDR_FONT; c.alignment = CENTER; c.border = BORDER
+        for ri, row in enumerate(df.itertuples(index=False), start_row + 1):
+            for ci, val in enumerate(row, 1):
+                c = ws.cell(row=ri, column=ci, value=val)
+                c.font = CELL_FONT; c.border = BORDER
+                c.alignment = CENTER if isinstance(val, (int, float)) else LEFT
+        # auto-ancho
+        for ci in range(1, df.shape[1] + 1):
+            col_letter = ws.cell(start_row, ci).column_letter
+            max_len = max(
+                (len(str(ws.cell(r, ci).value or "")) for r in range(start_row, start_row + min(len(df), 100) + 2)),
+                default=8,
+            )
+            ws.column_dimensions[col_letter].width = min(max_len + 4, 55)
+        return start_row + len(df) + 2
+
+    def _title_row(ws, row, text, color="0F9B8E"):
+        c = ws.cell(row=row, column=1, value=text)
+        c.font = Font(bold=True, color=color, size=11)
+        c.alignment = LEFT
+        return row + 1
+
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        total       = len(df_xf)
+        completadas = int((df_xf[COL_COMP] == "Si").sum()) if COL_COMP in df_xf.columns else 0
+        no_comp     = int((df_xf[COL_COMP] == "No").sum()) if COL_COMP in df_xf.columns else 0
+        pct_comp    = round(completadas / total * 100, 1) if total else 0
+
+        # ── Hoja 1: Totalizado ────────────────────────────────────────────────
+        # Crear hoja manualmente para poder darle formato antes de volcar datos
+        writer.book.create_sheet("Totalizado")
+        ws_t = writer.book["Totalizado"]
+        ws_t.sheet_view.showGridLines = False
+
+        ws_t.merge_cells("A1:G1")
+        hdr = ws_t.cell(1, 1, f"Resumen {label} — {datetime.now().strftime('%d/%m/%Y %H:%M')}")
+        hdr.font = Font(bold=True, size=14, color="1D6FE8")
+        hdr.alignment = LEFT
+
+        cur = 3
+
+        # KPIs generales
+        cur = _title_row(ws_t, cur, "KPIs Generales")
+        kpis = pd.DataFrame([
+            {"Métrica": "Total órdenes",   "Valor": total},
+            {"Métrica": "Completadas",     "Valor": completadas},
+            {"Métrica": "No completadas",  "Valor": no_comp},
+            {"Métrica": "% Completitud",   "Valor": f"{pct_comp}%"},
+        ])
+        cur = _write_df(ws_t, kpis, start_row=cur, header_color="1D6FE8")
+
+        # Acumulado de gestión
+        if COL_GESTION in df_xf.columns:
+            cur = _title_row(ws_t, cur, "Acumulado de Gestión")
+            ges = df_xf[COL_GESTION].value_counts().reset_index()
+            ges.columns = ["Gestión", "Cantidad"]
+            ges["% del Total"] = (ges["Cantidad"] / ges["Cantidad"].sum() * 100).round(1).astype(str) + "%"
+            cur = _write_df(ws_t, ges, start_row=cur, header_color="0F9B8E")
+
+        # Cantidad por día
+        if "Fecha" in df_xf.columns and "ID Orden" in df_xf.columns and COL_COMP in df_xf.columns:
+            cur = _title_row(ws_t, cur, "Cantidad por Día")
+            daily = (
+                df_xf.groupby("Fecha")
+                .agg(
+                    Total=("ID Orden", "count"),
+                    Completadas=(COL_COMP, lambda x: (x == "Si").sum()),
+                    No_Completadas=(COL_COMP, lambda x: (x == "No").sum()),
+                )
+                .reset_index()
+                .sort_values("Fecha")
+            )
+            daily["% Completitud"] = (daily["Completadas"] / daily["Total"] * 100).round(1).astype(str) + "%"
+            daily["Fecha"] = daily["Fecha"].dt.strftime("%d/%m/%Y")
+            daily = daily.rename(columns={"No_Completadas": "No Completadas"})
+            cur = _write_df(ws_t, daily, start_row=cur, header_color="7F77DD")
+
+        # Gestión por soporte (proyecto)
+        if "Soporte HAINTECH" in df_xf.columns and COL_COMP in df_xf.columns:
+            cur = _title_row(ws_t, cur, "Gestión por Proyecto (Soporte)")
+            sop = groupby_comp(df_xf, "Soporte HAINTECH", COL_COMP).sort_values("Total", ascending=False)
+            sop["% Completitud"] = sop["Pct_Comp"].astype(str) + "%"
+            sop_out = sop[["Soporte HAINTECH", "Total", "Completadas", "No_Comp", "% Completitud"]].rename(
+                columns={"Soporte HAINTECH": "Soporte / Proyecto", "No_Comp": "No Completadas"}
+            )
+            _write_df(ws_t, sop_out, start_row=cur, header_color="BA7517")
+
+        # ── Hojas por gestión ─────────────────────────────────────────────────
+        cols_det = [c for c in [
+            "Fecha", "ID Orden", "Rut Cliente", "Soporte HAINTECH",
+            "Estado Solicitud Inicial", COL_GESTION, COL_DERIV, COL_COMP,
+            "Estado Solicitud Final", "Tecnico Auditado", "Comuna",
+            "Observacion Inicial", "Observacion",
+        ] if c in df_xf.columns]
+
+        col_rename = {COL_COMP: "Completada", COL_GESTION: "Gestión", COL_DERIV: "# Deriv."}
+
+        gesiones = sorted(df_xf[COL_GESTION].dropna().unique().tolist()) if COL_GESTION in df_xf.columns else []
+        for ges_val in gesiones:
+            df_g = df_xf[df_xf[COL_GESTION] == ges_val][cols_det].copy()
+            df_g["Fecha"] = df_g["Fecha"].dt.strftime("%d/%m/%Y")
+            if COL_DERIV in df_g.columns:
+                df_g[COL_DERIV] = df_g[COL_DERIV].apply(lambda x: int(x) if pd.notna(x) and str(x) != "nan" else "")
+            df_g = df_g.fillna("").rename(columns=col_rename)
+            sheet_name = str(ges_val)[:31]
+            df_g.to_excel(writer, sheet_name=sheet_name, index=False)
+
+            ws = writer.sheets[sheet_name]
+            ws.sheet_view.showGridLines = False
+            color = SEG_GESTION_COLORS.get(ges_val, "#1D6FE8").lstrip("#")
+            hdr_fill = _fill(color)
+            for cell in ws[1]:
+                cell.fill = hdr_fill
+                cell.font = HDR_FONT
+                cell.alignment = CENTER
+            for ci in range(1, df_g.shape[1] + 1):
+                col_letter = ws.cell(1, ci).column_letter
+                max_len = max(
+                    (len(str(ws.cell(r, ci).value or "")) for r in range(1, min(len(df_g) + 2, 50))),
+                    default=8,
+                )
+                ws.column_dimensions[col_letter].width = min(max_len + 4, 55)
+
+        # Eliminar hoja vacía por defecto si existe
+        if "Sheet" in writer.book.sheetnames:
+            del writer.book["Sheet"]
+
+    return buf.getvalue()
+
+
 def render_seg(df, nombre="DERIVACIONES", accent=SEG_ACCENT, key_prefix="seg", show_ini_deriv=False):
     kp = key_prefix
 
@@ -1502,9 +1652,19 @@ def render_seg(df, nombre="DERIVACIONES", accent=SEG_ACCENT, key_prefix="seg", s
     df_show = df_show.fillna("—")
     df_show.columns = [c.replace(COL_COMP, "Completada").replace(COL_GESTION, "Gestión").replace(COL_DERIV, "# Deriv.") for c in df_show.columns]
     st.dataframe(df_show, width="stretch", height=300, hide_index=True)
-    st.download_button("⬇ Exportar CSV filtrado",
-        df_xf[cols_show].assign(Fecha=df_xf["Fecha"].dt.strftime("%d/%m/%Y")).to_csv(index=False).encode("utf-8"),
-        f"seguimiento_{key_prefix}_filtrado.csv", "text/csv", key=f"dl_{key_prefix}_det")
+    _dl_c1, _dl_c2 = st.columns(2)
+    with _dl_c1:
+        st.download_button("⬇ Exportar CSV filtrado",
+            df_xf[cols_show].assign(Fecha=df_xf["Fecha"].dt.strftime("%d/%m/%Y")).to_csv(index=False).encode("utf-8"),
+            f"seguimiento_{key_prefix}_filtrado.csv", "text/csv", key=f"dl_{key_prefix}_det")
+    with _dl_c2:
+        st.download_button(
+            "⬇ Exportar Excel (Totalizado + por Gestión)",
+            build_excel_seguimiento(df_xf, nombre),
+            f"seguimiento_{key_prefix}_{datetime.now().strftime('%Y%m%d')}.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_{key_prefix}_xlsx",
+        )
     st.markdown('</div>', unsafe_allow_html=True)
 
     # ── Panel lista: match Estado Inicial → Estado Final ─────────────────────
@@ -1809,7 +1969,15 @@ def render_cert_eq_cero(df):
 # MÓDULO 6 · CONTROL DIARIO DIR
 # ══════════════════════════════════════════════════════════════════════════════
 CTRL_DIR_SHEET  = "1SB_BJjAPvqFsROYLI2Rqg4hP3kbc730HmI0BM47byJc"
-CTRL_DIR_ACCENT = "#16A34A"
+CTRL_DIR_ACCENT  = "#16A34A"
+TAUDIT_ACCENT    = "#F97316"
+TAUDIT_PROYECTOS = ["QA Migración", "Seguimiento Derivaciones", "Seguimiento Oriente", "Certificacion EQ Cero"]
+TAUDIT_COLORS    = {
+    "QA Migración":             "#1D6FE8",
+    "Seguimiento Derivaciones": "#0F9B8E",
+    "Seguimiento Oriente":      "#7F77DD",
+    "Certificacion EQ Cero":    "#E8891D",
+}
 
 CTRL_DIR_ESTADO_COLORS = {
     "RESUELTO":              "#0F9B8E",
@@ -2022,9 +2190,217 @@ def render_ctrl_dir(df):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# TÉCNICOS AUDITADOS · BUILDER + RENDER
+# ══════════════════════════════════════════════════════════════════════════════
+
+def build_tec_auditados(proyectos_sel):
+    """Carga y combina registros de técnicos auditados desde los módulos seleccionados."""
+    frames = []
+
+    if "QA Migración" in proyectos_sel:
+        raw = load_qa()
+        tec = next((c for c in ["Tecnico Auditado", "tecnico", "Técnico"] if c in raw.columns), None)
+        if tec:
+            cols = ["Fecha", tec] + (["Soporte HAINTECH"] if "Soporte HAINTECH" in raw.columns else [])
+            sub = raw[cols].copy()
+            sub.rename(columns={tec: "Tecnico", "Soporte HAINTECH": "Soporte"}, inplace=True)
+            sub["Proyecto"] = "QA Migración"
+            frames.append(sub)
+
+    if "Seguimiento Derivaciones" in proyectos_sel:
+        raw = load_seg()
+        tec = next((c for c in ["Tecnico Auditado", "Técnico Auditado", "tecnico"] if c in raw.columns), None)
+        if tec:
+            cols = ["Fecha", tec] + (["Soporte HAINTECH"] if "Soporte HAINTECH" in raw.columns else [])
+            sub = raw[cols].copy()
+            sub.rename(columns={tec: "Tecnico", "Soporte HAINTECH": "Soporte"}, inplace=True)
+            sub["Proyecto"] = "Seguimiento Derivaciones"
+            frames.append(sub)
+
+    if "Seguimiento Oriente" in proyectos_sel:
+        raw = load_seg_oriente()
+        tec = next((c for c in ["Tecnico Auditado", "Técnico Auditado", "tecnico"] if c in raw.columns), None)
+        if tec:
+            cols = ["Fecha", tec] + (["Soporte HAINTECH"] if "Soporte HAINTECH" in raw.columns else [])
+            sub = raw[cols].copy()
+            sub.rename(columns={tec: "Tecnico", "Soporte HAINTECH": "Soporte"}, inplace=True)
+            sub["Proyecto"] = "Seguimiento Oriente"
+            frames.append(sub)
+
+    if "Certificacion EQ Cero" in proyectos_sel:
+        raw = load_cert_eq_cero()
+        tec = next((c for c in ["Nombre Tecnico", "Tecnico Auditado", "tecnico"] if c in raw.columns), None)
+        if tec:
+            cols = ["Fecha", tec] + (["Soporte HAINTECH"] if "Soporte HAINTECH" in raw.columns else [])
+            sub = raw[cols].copy()
+            sub.rename(columns={tec: "Tecnico", "Soporte HAINTECH": "Soporte"}, inplace=True)
+            sub["Proyecto"] = "Certificacion EQ Cero"
+            frames.append(sub)
+
+    if not frames:
+        return pd.DataFrame(columns=["Fecha", "Tecnico", "Proyecto", "Semana"])
+
+    combined = pd.concat(frames, ignore_index=True)
+    combined["Tecnico"] = combined["Tecnico"].astype(str).str.strip().str.upper()
+    combined = combined[~combined["Tecnico"].isin(["NAN", "", "NONE", "NAT", "NAN NAN"])]
+    combined = combined.dropna(subset=["Fecha"])
+    combined["Semana"] = combined["Fecha"].dt.isocalendar().week.astype(int)
+    return combined
+
+
+def render_tec_auditados(df):
+    accent = TAUDIT_ACCENT
+
+    st.markdown(f"""
+    <div class="dash-header">
+        <div class="logo-box" style="background:#1A1A2E;border-left:4px solid {accent}">HA</div>
+        <div>
+            <div class="header-title" style="color:{accent}">Técnicos Auditados</div>
+            <div class="header-sub">Consolidado por proyecto · Cantidad y frecuencia de auditorías</div>
+        </div>
+    </div>""", unsafe_allow_html=True)
+
+    if df.empty:
+        st.warning("No hay datos para los proyectos y filtros seleccionados.")
+        return
+
+    total_audit = len(df)
+    total_tec   = df["Tecnico"].nunique()
+    prom        = round(total_audit / total_tec, 1) if total_tec else 0
+    vc          = df["Tecnico"].value_counts()
+    top_tec     = vc.idxmax() if total_tec else "—"
+    top_count   = int(vc.max()) if total_tec else 0
+    top_label   = top_tec[:20] if isinstance(top_tec, str) else str(top_tec)
+
+    kpis = [
+        (str(total_tec),   "Técnicos únicos",              accent),
+        (str(total_audit), "Total auditorías",              accent),
+        (f"{prom}",        "Prom. auditorías / técnico",    accent),
+        (str(top_count),   f"Más auditado · {top_label}",   accent),
+    ]
+    cols_k = st.columns(len(kpis))
+    for col, (val, label, color) in zip(cols_k, kpis):
+        col.markdown(f"""
+        <div class="kpi-card" style="border-top-color:{color};border-left-color:{color}">
+            <div class="kpi-value" style="color:{color}">{val}</div>
+            <div class="kpi-label">{label}</div>
+            <div class="kpi-dot" style="background:{color}"></div>
+        </div>""", unsafe_allow_html=True)
+
+    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+
+    # ── Ranking + Donut ──────────────────────────────────────────────────────
+    ranking   = df.groupby("Tecnico").size().reset_index(name="Auditorías").sort_values("Auditorías", ascending=False)
+    top_n     = min(25, len(ranking))
+    top_tecs  = ranking.head(top_n)["Tecnico"].tolist()
+    by_proy   = df.groupby(["Tecnico", "Proyecto"]).size().reset_index(name="Auditorías")
+    bp_top    = by_proy[by_proy["Tecnico"].isin(top_tecs)]
+    proyectos_en_df = df["Proyecto"].unique().tolist()
+
+    col_rank, col_right = st.columns([3, 2])
+
+    with col_rank:
+        st.markdown(f'<div class="panel" style="border-top-color:{accent};border-left-color:{accent}"><div class="panel-title">Ranking de Técnicos · Top {top_n}</div><div class="panel-sub">Auditorías acumuladas por proyecto · barras apiladas</div>', unsafe_allow_html=True)
+        fig_rank = go.Figure()
+        for proy in proyectos_en_df:
+            sub = bp_top[bp_top["Proyecto"] == proy].set_index("Tecnico").reindex(top_tecs).fillna(0)
+            vals = sub["Auditorías"].values
+            texts = [str(int(v)) if v > 0 else "" for v in vals]
+            fig_rank.add_trace(go.Bar(
+                name=proy, y=top_tecs, x=vals, orientation="h",
+                marker_color=TAUDIT_COLORS.get(proy, accent),
+                text=texts, textposition="inside", insidetextanchor="middle",
+                textfont=dict(size=9),
+            ))
+        fig_rank.update_layout(
+            barmode="stack",
+            height=max(320, top_n * 26),
+            paper_bgcolor=CHART_BG, plot_bgcolor=CHART_BG,
+            font=dict(family=FONT_FAMILY, color=TEXT_COLOR),
+            margin=dict(l=0, r=10, t=10, b=0),
+            legend=dict(orientation="h", y=-0.04, font=dict(size=10)),
+            xaxis=dict(gridcolor=GRID_COLOR, tickfont=dict(size=10)),
+            yaxis=dict(gridcolor="rgba(0,0,0,0)", tickfont=dict(size=10), autorange="reversed"),
+        )
+        st.plotly_chart(fig_rank, use_container_width=True, config={"displayModeBar": False})
+
+    with col_right:
+        # Donut por proyecto
+        proy_total = df.groupby("Proyecto").size().reset_index(name="Auditorías")
+        st.markdown(f'<div class="panel" style="border-top-color:{accent};border-left-color:{accent}"><div class="panel-title">Distribución por Proyecto</div><div class="panel-sub">Proporción de auditorías por fuente</div>', unsafe_allow_html=True)
+        fig_pie = go.Figure(go.Pie(
+            labels=proy_total["Proyecto"],
+            values=proy_total["Auditorías"],
+            hole=0.52,
+            marker_colors=[TAUDIT_COLORS.get(p, accent) for p in proy_total["Proyecto"]],
+            textinfo="percent",
+            textfont=dict(size=10),
+            hovertemplate="%{label}<br>%{value} auditorías<br>%{percent}<extra></extra>",
+        ))
+        fig_pie.update_layout(
+            height=240,
+            paper_bgcolor=CHART_BG, plot_bgcolor=CHART_BG,
+            font=dict(family=FONT_FAMILY, color=TEXT_COLOR),
+            margin=dict(l=0, r=0, t=10, b=0),
+            showlegend=False,
+        )
+        st.plotly_chart(fig_pie, use_container_width=True, config={"displayModeBar": False})
+
+        # Resumen por proyecto
+        for _, row in proy_total.sort_values("Auditorías", ascending=False).iterrows():
+            tecs_proy = df[df["Proyecto"] == row["Proyecto"]]["Tecnico"].nunique()
+            color = TAUDIT_COLORS.get(row["Proyecto"], accent)
+            pct   = round(row["Auditorías"] / total_audit * 100, 1) if total_audit else 0
+            st.markdown(f"""
+            <div style="display:flex;align-items:center;gap:10px;padding:6px 10px;background:#0A0A16;border:1px solid #1C1C2C;border-left:3px solid {color};border-radius:3px;margin-bottom:4px">
+                <div style="flex:1;font-size:10px;color:#D0D0E0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{row['Proyecto']}</div>
+                <div style="font-family:'Barlow Condensed',sans-serif;font-size:14px;font-weight:700;color:{color}">{int(row['Auditorías'])}</div>
+                <div style="font-size:10px;color:#6A6A85">{tecs_proy} téc. · {pct}%</div>
+            </div>""", unsafe_allow_html=True)
+
+    # ── Tendencia semanal ────────────────────────────────────────────────────
+    weekly = df.groupby(["Semana", "Proyecto"]).size().reset_index(name="Auditorías")
+    if not weekly.empty and weekly["Semana"].nunique() > 1:
+        st.markdown(f'<div class="panel" style="border-top-color:{accent};border-left-color:{accent}"><div class="panel-title">Tendencia Semanal</div><div class="panel-sub">Auditorías por semana y proyecto</div>', unsafe_allow_html=True)
+        fig_trend = go.Figure()
+        for proy in proyectos_en_df:
+            sub = weekly[weekly["Proyecto"] == proy].sort_values("Semana")
+            if sub.empty:
+                continue
+            fig_trend.add_trace(go.Scatter(
+                x=sub["Semana"], y=sub["Auditorías"],
+                name=proy, mode="lines+markers",
+                line=dict(color=TAUDIT_COLORS.get(proy, accent), width=2),
+                marker=dict(size=5),
+            ))
+        fig_trend.update_layout(
+            height=200,
+            paper_bgcolor=CHART_BG, plot_bgcolor=CHART_BG,
+            font=dict(family=FONT_FAMILY, color=TEXT_COLOR),
+            margin=dict(l=0, r=10, t=10, b=10),
+            xaxis=dict(gridcolor=GRID_COLOR, title="Semana ISO", tickfont=dict(size=10)),
+            yaxis=dict(gridcolor=GRID_COLOR, tickfont=dict(size=10)),
+            legend=dict(orientation="h", y=-0.3, font=dict(size=10)),
+        )
+        st.plotly_chart(fig_trend, use_container_width=True, config={"displayModeBar": False})
+
+    # ── Tabla pivot ──────────────────────────────────────────────────────────
+    pivot_raw = df.groupby(["Tecnico", "Proyecto"]).size().reset_index(name="n")
+    pivot = pivot_raw.pivot_table(index="Tecnico", columns="Proyecto", values="n", fill_value=0)
+    pivot.columns.name = None
+    pivot["TOTAL"] = pivot.sum(axis=1)
+    pivot = pivot.sort_values("TOTAL", ascending=False).reset_index()
+
+    st.markdown(f'<div class="panel" style="border-top-color:{accent};border-left-color:{accent}"><div class="panel-title">Detalle por Técnico</div><div class="panel-sub">Auditorías acumuladas por técnico y proyecto</div>', unsafe_allow_html=True)
+    st.dataframe(pivot, use_container_width=True, height=min(420, 38 + len(pivot) * 35), hide_index=True)
+
+    st.markdown(f'<div class="dash-footer" style="border-color:{accent}"><span>Fuente: Google Sheets · Múltiples módulos · Actualización automática</span><span>HAINTECH · {datetime.now().strftime("%d/%m/%Y %H:%M")}</span></div>', unsafe_allow_html=True)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # SIDEBAR · SELECTOR DE MÓDULO + FILTROS
 # ══════════════════════════════════════════════════════════════════════════════
-MODULOS = ["📊 Gestión NPS · Claro", "📡 QA Migración", "📋 Seguimiento Derivaciones", "🗺️ Seguimiento Oriente", "✅ Certificacion EQ Cero", "📁 Control Diario DIR"]
+MODULOS = ["📊 Gestión NPS · Claro", "📡 QA Migración", "📋 Seguimiento Derivaciones", "🗺️ Seguimiento Oriente", "✅ Certificacion EQ Cero", "📁 Control Diario DIR", "👷 Técnicos Auditados"]
 
 with st.sidebar:
     st.markdown('<div class="sidebar-section" style="color:#1D6FE8">Módulo</div>', unsafe_allow_html=True)
@@ -2167,7 +2543,7 @@ with st.sidebar:
         if estados_sel and "Estado Solicitud Final" in df.columns: df = df[df["Estado Solicitud Final"].isin(estados_sel)]
 
     # ── Control Diario DIR filters ──
-    else:
+    elif modulo == MODULOS[5]:
         df_raw = load_ctrl_dir()
         min_d, max_d = df_raw["Fecha"].min().date(), df_raw["Fecha"].max().date()
         date_range = st.date_input("Período", value=(min_d, max_d), min_value=min_d, max_value=max_d, key="ctrl_date")
@@ -2193,6 +2569,33 @@ with st.sidebar:
         if area_sel != "Todas" and "AREA RESPONSABLE" in df.columns: df = df[df["AREA RESPONSABLE"] == area_sel]
         if enc_sel != "Todos" and "ENCARGADO" in df.columns: df = df[df["ENCARGADO"] == enc_sel]
 
+    # ── Técnicos Auditados filters ──
+    else:
+        MESES_ES = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",7:"Julio",8:"Agosto",9:"Septiembre",10:"Octubre",11:"Noviembre",12:"Diciembre"}
+        proyectos_sel = st.multiselect("Proyecto", TAUDIT_PROYECTOS, default=TAUDIT_PROYECTOS, key="taud_proy")
+        if not proyectos_sel:
+            proyectos_sel = TAUDIT_PROYECTOS
+        df_raw = build_tec_auditados(proyectos_sel)
+        if not df_raw.empty:
+            min_d, max_d = df_raw["Fecha"].min().date(), df_raw["Fecha"].max().date()
+            date_range = st.date_input("Período", value=(min_d, max_d), min_value=min_d, max_value=max_d, key="taud_date")
+            meses_num = sorted(df_raw["Fecha"].dt.month.dropna().unique().tolist())
+            meses_disp = [MESES_ES[m] for m in meses_num]
+            meses_sel = st.multiselect("Mes", meses_disp, default=meses_disp, key="taud_mes")
+            meses_num_sel = [k for k,v in MESES_ES.items() if v in meses_sel]
+            if "Soporte" in df_raw.columns:
+                soportes_disp = ["Todos"] + sorted(df_raw["Soporte"].dropna().unique().tolist())
+                soporte_sel = st.selectbox("Soporte HAINTECH", soportes_disp, key="taud_sop")
+            else:
+                soporte_sel = "Todos"
+            start = pd.Timestamp(date_range[0]) if len(date_range) >= 1 else df_raw["Fecha"].min()
+            end   = pd.Timestamp(date_range[1]) if len(date_range) == 2 else df_raw["Fecha"].max()
+            df = df_raw[(df_raw["Fecha"] >= start) & (df_raw["Fecha"] <= end)].copy()
+            if meses_num_sel: df = df[df["Fecha"].dt.month.isin(meses_num_sel)]
+            if soporte_sel != "Todos" and "Soporte" in df.columns: df = df[df["Soporte"] == soporte_sel]
+        else:
+            df = df_raw
+
     st.markdown("---")
     st.markdown('<p style="font-size:10px;color:#353545;text-align:center">Datos actualizados automáticamente<br>desde Google Sheets</p>', unsafe_allow_html=True)
     if st.button("🔄  Recargar datos", use_container_width=True):
@@ -2211,5 +2614,7 @@ elif modulo == MODULOS[3]:
     render_seg(df, nombre="ORIENTE", accent=SEG_ORI_ACCENT, key_prefix="segor", show_ini_deriv=True)
 elif modulo == MODULOS[4]:
     render_cert_eq_cero(df)
-else:
+elif modulo == MODULOS[5]:
     render_ctrl_dir(df)
+else:
+    render_tec_auditados(df)
