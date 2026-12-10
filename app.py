@@ -298,10 +298,28 @@ def render_nps(df):
         st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
         st.markdown('<div class="panel-title">Registro semanal</div>', unsafe_allow_html=True)
         if not df_xf.empty and "Semana_Actual" in df_xf.columns and "Contactado" in df_xf.columns:
-            semanas_disp_rs = sorted(df_xf["Semana_Actual"].dropna().unique().tolist())
-            semanas_sel_rs  = st.multiselect("Semanas", semanas_disp_rs, default=semanas_disp_rs,
-                                             key="nps_rs_sem", label_visibility="collapsed")
-            df_rs = df_xf[df_xf["Semana_Actual"].isin(semanas_sel_rs)].copy() if semanas_sel_rs else df_xf.copy()
+            MESES_ES_RS = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",
+                           7:"Julio",8:"Agosto",9:"Septiembre",10:"Octubre",11:"Noviembre",12:"Diciembre"}
+            _fc, _sc = st.columns([1, 1])
+            with _fc:
+                if "Fecha" in df_xf.columns:
+                    _meses_num = sorted(df_xf["Fecha"].dt.month.dropna().unique().tolist())
+                    _meses_disp = [MESES_ES_RS[m] for m in _meses_num]
+                    mes_sel_rs = st.selectbox("Mes", _meses_disp, key="nps_rs_mes", label_visibility="collapsed")
+                    _mes_num = next(k for k,v in MESES_ES_RS.items() if v == mes_sel_rs)
+                    # Si cambió el mes, resetear selección de semanas
+                    if st.session_state.get("nps_rs_prev_mes") != mes_sel_rs:
+                        st.session_state["nps_rs_prev_mes"] = mes_sel_rs
+                        st.session_state.pop("nps_rs_sem", None)
+                        st.rerun()
+                    df_mes_rs = df_xf[df_xf["Fecha"].dt.month == _mes_num].copy()
+                else:
+                    df_mes_rs = df_xf.copy()
+            with _sc:
+                semanas_disp_rs = sorted(df_mes_rs["Semana_Actual"].dropna().unique().tolist())
+                semanas_sel_rs  = st.multiselect("Semanas", semanas_disp_rs, default=semanas_disp_rs,
+                                                 key="nps_rs_sem", label_visibility="collapsed")
+            df_rs = df_mes_rs[df_mes_rs["Semana_Actual"].isin(semanas_sel_rs)].copy() if semanas_sel_rs else df_mes_rs.copy()
 
             # Pivot: filas = semana, cols = categoría
             pvt = df_rs.groupby(["Semana_Actual","Contactado"]).size().unstack(fill_value=0)
