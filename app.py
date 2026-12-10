@@ -545,16 +545,16 @@ def render_nps(df):
                 rows_cr.append(["Intento 3", "—", int3_cr, f"{pct_i3}%"])
             rows_cr.append(["Total general", "—", grand_total, "100%"])
 
-            df_cr_tbl = pd.DataFrame(rows_cr, columns=["Categoría","Area","Total","%"]).set_index("Categoría")
+            df_cr_tbl = pd.DataFrame(rows_cr, columns=["Categoría","Area","Total","%"])
 
             def _cr_color(row):
                 c_map = {"Contactado":"color:#0F9B8E","No Contactado":"color:#C83050",
                          "Intento 3":"color:#BA7517","Total general":"color:#111111;font-weight:600"}
-                s = c_map.get(row.name, "")
+                s = c_map.get(row["Categoría"], "")
                 return [s] * len(row)
 
             st.dataframe(df_cr_tbl.style.apply(_cr_color, axis=1),
-                         width="stretch", height=310, use_container_width=True)
+                         width="stretch", height=310, use_container_width=True, hide_index=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
     with col_cr2:
