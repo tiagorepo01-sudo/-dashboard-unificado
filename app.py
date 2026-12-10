@@ -343,7 +343,8 @@ def render_nps(df):
             tbl.loc["Total", "%"] = "100%"
 
             # Renombrar cols de semana
-            tbl.columns = [f"Sem.{int(c)}" if c in week_cols else c for c in tbl.columns]
+            tbl.columns = [f"S{int(c)}" if c in week_cols else c for c in tbl.columns]
+            sem_renamed = [f"S{int(c)}" for c in week_cols]
             tbl.index.name = None
 
             # Estilo condicional por fila
@@ -357,9 +358,14 @@ def render_nps(df):
                 s = colors.get(row.name, "")
                 return [s] * len(row)
 
+            _col_cfg = {c: st.column_config.NumberColumn(c, width=60) for c in sem_renamed}
+            _col_cfg["Total"] = st.column_config.NumberColumn("Total", width=65)
+            _col_cfg["%"]     = st.column_config.TextColumn("%", width=58)
+
             st.dataframe(
                 tbl.style.apply(_color_row, axis=1),
-                width="stretch", height=210, use_container_width=True,
+                column_config=_col_cfg,
+                height=210, use_container_width=True,
             )
         st.markdown('</div>', unsafe_allow_html=True)
 
