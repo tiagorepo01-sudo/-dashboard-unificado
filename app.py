@@ -291,7 +291,7 @@ def render_nps(df):
                 seg_clear_xf(kp)
                 st.rerun()
 
-    col1, col2, col3 = st.columns([1.1, 1.6, 1.3])
+    col1, col2, col3 = st.columns([1.6, 1.4, 1.0])
     p_style = f'style="border-color:{NPS_ACCENT}"'
 
     with col1:
@@ -342,7 +342,7 @@ def render_nps(df):
 
             st.dataframe(
                 tbl.style.apply(_color_row, axis=1),
-                width="stretch", height=175, use_container_width=True,
+                width="stretch", height=210, use_container_width=True,
             )
         st.markdown('</div>', unsafe_allow_html=True)
 
