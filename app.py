@@ -317,8 +317,7 @@ def render_nps(df):
             # Fila Total
             t_row = tbl[week_cols].sum(axis=0)
             t_row["Total"] = t_row.sum()
-            t_row.name = "Total"
-            tbl = pd.concat([tbl, pd.DataFrame([t_row])])
+            tbl = pd.concat([tbl, pd.DataFrame([t_row], index=["Total"])])
 
             # Columna %
             grand = tbl.loc["Total", "Total"]
