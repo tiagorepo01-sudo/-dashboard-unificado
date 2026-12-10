@@ -1980,12 +1980,24 @@ TAUDIT_COLORS    = {
 }
 
 CTRL_DIR_ESTADO_COLORS = {
-    "RESUELTO":              "#0F9B8E",
-    "DIR SIN PROBLEMAS":     "#378ADD",
-    "DIRECCION INCORRECTA":  "#C83050",
-    "PENDIENTE":             "#BA7517",
-    "EN PROCESO":            "#E8891D",
-    "CERRADO":               "#888780",
+    "RESUELTO":                              "#0F9B8E",
+    "DIR SIN PROBLEMAS":                     "#378ADD",
+    "DIR BIEN ASIGNADO CTO EN OTRA UBICACION":"#378ADD",
+    "DIRECCION INCORRECTA":                  "#C83050",
+    "VERTICAL DISTINTA":                     "#C83050",
+    "DIR EN HORIZONTAL DOMICIO EN VERTICAL": "#C83050",
+    "PENDIENTE REVISION CLAUDIO MANZO":      "#BA7517",
+    "ESCALADO":                              "#E8891D",
+    "REVICION EN TERRENO":                   "#E8891D",
+    "BASE ANTERIOR":                         "#7F77DD",
+    "SIN COBERTURA ONNET":                   "#6A6A85",
+    "DUCTOS TAPADOS":                        "#888780",
+    "REPETIDO":                              "#888780",
+    "FALTA INFORMACION":                     "#888780",
+    "ZONA ROJA":                             "#888780",
+    "SIN ACCESO A CTO":                      "#888780",
+    "CTO MAL ASIGNADA":                      "#888780",
+    "SIN RECURSO ASIGNADO EN TERRENO":       "#888780",
 }
 
 @st.cache_data(ttl=300, show_spinner="Cargando datos Control Diario DIR…")
@@ -2028,11 +2040,11 @@ def render_ctrl_dir(df):
     df_xf = seg_apply_xf(df, kp, _col_map)
 
     # ── KPIs ──────────────────────────────────────────────────────────────────
-    total      = len(df_xf)
-    resueltos  = (df_xf["ESTADO DE REVISIÓN"] == "RESUELTO").sum() if "ESTADO DE REVISIÓN" in df_xf.columns else 0
-    pct_res    = round(resueltos / total * 100, 1) if total else 0
-    kpi_color  = rank_color(pct_res)
-    pendientes = total - resueltos
+    total         = len(df_xf)
+    resueltos     = (df_xf["ESTADO DE REVISIÓN"] == "RESUELTO").sum() if "ESTADO DE REVISIÓN" in df_xf.columns else 0
+    pct_res       = round(resueltos / total * 100, 1) if total else 0
+    kpi_color     = rank_color(pct_res)
+    pend_claudio  = (df_xf["ESTADO DE REVISIÓN"] == "PENDIENTE REVISION CLAUDIO MANZO").sum() if "ESTADO DE REVISIÓN" in df_xf.columns else 0
 
     st.markdown(f"""
     <div class="dash-header" style="border-bottom:3px solid {CTRL_DIR_ACCENT}">
@@ -2047,7 +2059,7 @@ def render_ctrl_dir(df):
     <div class="kpi-grid">
       <div class="kpi-card" style="border-color:{CTRL_DIR_ACCENT}"><div class="kpi-value" style="color:{CTRL_DIR_ACCENT}">{total}</div><div class="kpi-label">Total reclamos</div><div class="kpi-dot" style="background:{CTRL_DIR_ACCENT}"></div></div>
       <div class="kpi-card" style="border-color:#0F9B8E"><div class="kpi-value" style="color:#0F9B8E">{resueltos}</div><div class="kpi-label">Resueltos</div><div class="kpi-dot" style="background:#0F9B8E"></div></div>
-      <div class="kpi-card" style="border-color:#C83050"><div class="kpi-value" style="color:#C83050">{pendientes}</div><div class="kpi-label">Sin resolver</div><div class="kpi-dot" style="background:#C83050"></div></div>
+      <div class="kpi-card" style="border-color:#BA7517"><div class="kpi-value" style="color:#BA7517">{pend_claudio}</div><div class="kpi-label">Pend. Rev. Claudio Manzo</div><div class="kpi-dot" style="background:#BA7517"></div></div>
       <div class="kpi-card" style="border-color:{kpi_color}"><div class="kpi-value" style="color:{kpi_color}">{pct_res}%</div><div class="kpi-label">% Resueltos</div><div class="kpi-dot" style="background:{kpi_color}"></div></div>
     </div>""", unsafe_allow_html=True)
 
