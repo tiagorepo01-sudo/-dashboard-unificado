@@ -297,23 +297,53 @@ def render_nps(df):
     with col1:
         st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
         st.markdown('<div class="panel-title">Registro semanal</div>', unsafe_allow_html=True)
-        st.markdown('<div class="panel-sub">Semanas seleccionadas</div>', unsafe_allow_html=True)
         if not df_xf.empty and "Semana_Actual" in df_xf.columns and "Contactado" in df_xf.columns:
-            pivot = df_xf.groupby(["Semana_Actual","Contactado"]).size().unstack(fill_value=0).reset_index().sort_values("Semana_Actual")
+            semanas_disp_rs = sorted(df_xf["Semana_Actual"].dropna().unique().tolist())
+            semanas_sel_rs  = st.multiselect("Semanas", semanas_disp_rs, default=semanas_disp_rs,
+                                             key="nps_rs_sem", label_visibility="collapsed")
+            df_rs = df_xf[df_xf["Semana_Actual"].isin(semanas_sel_rs)].copy() if semanas_sel_rs else df_xf.copy()
+
+            # Pivot: filas = semana, cols = categoría
+            pvt = df_rs.groupby(["Semana_Actual","Contactado"]).size().unstack(fill_value=0)
             for c in ["Contactado","No Contactado","Intento 3"]:
-                if c not in pivot.columns: pivot[c] = 0
-            pivot["Total"] = pivot[["Contactado","No Contactado","Intento 3"]].sum(axis=1)
-            fig = go.Figure()
-            for cat in ["Contactado","No Contactado","Intento 3"]:
-                fig.add_trace(go.Bar(name=cat, x=pivot["Semana_Actual"].astype(str), y=pivot[cat],
-                    marker_color=NPS_CONTACT_COLORS.get(cat,"#888"),
-                    text=pivot[cat], textposition="inside", textfont=dict(size=10, color="white")))
-            fig.update_layout(barmode="stack")
-            chart_layout(fig, height=230); fig.update_xaxes(title_text="Semana")
-            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-            tbl = pivot[["Semana_Actual","Contactado","No Contactado","Intento 3","Total"]].copy()
-            tbl.columns = ["Sem","Contact.","No Cont.","Int.3","Total"]
-            st.dataframe(tbl.set_index("Sem"), width="stretch", height=110)
+                if c not in pvt.columns: pvt[c] = 0
+            pvt = pvt[["Contactado","No Contactado","Intento 3"]]
+            week_cols = pvt.index.tolist()
+
+            # Transponer: filas = categoría, cols = semana
+            tbl = pvt.T.copy()
+            tbl["Total"] = tbl[week_cols].sum(axis=1)
+
+            # Fila Total
+            t_row = tbl[week_cols].sum(axis=0)
+            t_row["Total"] = t_row.sum()
+            t_row.name = "Total"
+            tbl = pd.concat([tbl, pd.DataFrame([t_row])])
+
+            # Columna %
+            grand = tbl.loc["Total", "Total"]
+            tbl["%"] = tbl["Total"].apply(lambda v: f"{v/grand*100:.1f}%" if grand else "—")
+            tbl.loc["Total", "%"] = "100%"
+
+            # Renombrar cols de semana
+            tbl.columns = [f"Sem.{int(c)}" if c in week_cols else c for c in tbl.columns]
+            tbl.index.name = None
+
+            # Estilo condicional por fila
+            def _color_row(row):
+                colors = {
+                    "Contactado":    "color:#0F9B8E",
+                    "No Contactado": "color:#C83050",
+                    "Intento 3":     "color:#BA7517",
+                    "Total":         "color:#FFFFFF;font-weight:600",
+                }
+                s = colors.get(row.name, "")
+                return [s] * len(row)
+
+            st.dataframe(
+                tbl.style.apply(_color_row, axis=1),
+                width="stretch", height=175, use_container_width=True,
+            )
         st.markdown('</div>', unsafe_allow_html=True)
 
     with col2:
