@@ -491,6 +491,75 @@ def render_nps(df):
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
         st.markdown('</div>', unsafe_allow_html=True)
 
+    # ── CR Cliente ───────────────────────────────────────────────────────────
+    col_cr, col_cr2 = st.columns([1.2, 1.8])
+    with col_cr:
+        st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-title">CR · Cliente</div>', unsafe_allow_html=True)
+        if not df_xf.empty and "Contactado" in df_xf.columns:
+            MESES_ES_CR = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",
+                           7:"Julio",8:"Agosto",9:"Septiembre",10:"Octubre",11:"Noviembre",12:"Diciembre"}
+            _cr_fc, _cr_sc = st.columns([1, 1])
+            with _cr_fc:
+                if "Fecha" in df_xf.columns:
+                    _cr_meses_num = sorted(df_xf["Fecha"].dt.month.dropna().unique().tolist())
+                    _cr_meses_disp = [MESES_ES_CR[m] for m in _cr_meses_num]
+                    cr_mes_sel = st.selectbox("Mes", _cr_meses_disp, key="nps_cr_mes", label_visibility="collapsed")
+                    _cr_mes_num = next(k for k,v in MESES_ES_CR.items() if v == cr_mes_sel)
+                    if st.session_state.get("nps_cr_prev_mes") != cr_mes_sel:
+                        st.session_state["nps_cr_prev_mes"] = cr_mes_sel
+                        st.session_state.pop("nps_cr_sem", None)
+                        st.rerun()
+                    df_cr_mes = df_xf[df_xf["Fecha"].dt.month == _cr_mes_num].copy()
+                else:
+                    df_cr_mes = df_xf.copy()
+            with _cr_sc:
+                if "Semana_Actual" in df_cr_mes.columns:
+                    _cr_sems = sorted(df_cr_mes["Semana_Actual"].dropna().unique().tolist())
+                    cr_sems_sel = st.multiselect("Semanas", _cr_sems, default=_cr_sems,
+                                                 key="nps_cr_sem", label_visibility="collapsed")
+                    df_cr = df_cr_mes[df_cr_mes["Semana_Actual"].isin(cr_sems_sel)].copy() if cr_sems_sel else df_cr_mes.copy()
+                else:
+                    df_cr = df_cr_mes.copy()
+
+            grand_total = len(df_cr)
+            # Contactados por área
+            df_cont_cr = df_cr[df_cr["Contactado"] == "Contactado"]
+            no_cont_cr  = (df_cr["Contactado"] == "No Contactado").sum()
+            int3_cr     = (df_cr["Contactado"] == "Intento 3").sum()
+
+            rows_cr = []
+            if "Area" in df_cont_cr.columns and not df_cont_cr.empty:
+                area_cnt = df_cont_cr["Area"].fillna("Sin área").value_counts().reset_index()
+                area_cnt.columns = ["Area","Total"]
+                area_cnt["%"] = (area_cnt["Total"] / grand_total * 100).round(1).astype(str) + "%"
+                area_cnt["Categoría"] = "Contactado"
+                rows_cr = area_cnt[["Categoría","Area","Total","%"]].values.tolist()
+
+            # Filas resumen
+            if no_cont_cr:
+                pct_nc = round(no_cont_cr / grand_total * 100, 1) if grand_total else 0
+                rows_cr.append(["No Contactado", "—", no_cont_cr, f"{pct_nc}%"])
+            if int3_cr:
+                pct_i3 = round(int3_cr / grand_total * 100, 1) if grand_total else 0
+                rows_cr.append(["Intento 3", "—", int3_cr, f"{pct_i3}%"])
+            rows_cr.append(["Total general", "—", grand_total, "100%"])
+
+            df_cr_tbl = pd.DataFrame(rows_cr, columns=["Categoría","Area","Total","%"]).set_index("Categoría")
+
+            def _cr_color(row):
+                c_map = {"Contactado":"color:#0F9B8E","No Contactado":"color:#C83050",
+                         "Intento 3":"color:#BA7517","Total general":"color:#111111;font-weight:600"}
+                s = c_map.get(row.name, "")
+                return [s] * len(row)
+
+            st.dataframe(df_cr_tbl.style.apply(_cr_color, axis=1),
+                         width="stretch", height=310, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    with col_cr2:
+        pass  # espacio para futuros paneles en esta fila
+
     # Ranking NPS
     st.markdown(f'<div class="panel-title" style="color:white;font-family:\'Barlow Condensed\',sans-serif;font-size:15px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin:18px 0 10px;">🏆 RANKING · SOPORTES</div>', unsafe_allow_html=True)
     if not df_xf.empty and "Soporte" in df_xf.columns:
