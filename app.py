@@ -1604,7 +1604,31 @@ def render_seg(df, nombre="DERIVACIONES", accent=SEG_ACCENT, key_prefix="seg", s
             st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
             st.markdown('<div class="panel-title">Completitud por técnico</div>', unsafe_allow_html=True)
             st.markdown('<div class="panel-sub">% completitud por técnico auditado</div>', unsafe_allow_html=True)
-            df_tec2 = df_tec.copy()
+            # ── Filtros inline Mes + Semana ──────────────────────────────────
+            MESES_ES_TEC = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",
+                            7:"Julio",8:"Agosto",9:"Septiembre",10:"Octubre",11:"Noviembre",12:"Diciembre"}
+            _tf_mes, _tf_sem = st.columns([1, 1])
+            with _tf_mes:
+                if "Fecha" in df_tec.columns:
+                    _t_meses_num = sorted(df_tec["Fecha"].dt.month.dropna().unique().tolist())
+                    _t_meses_disp = [MESES_ES_TEC[m] for m in _t_meses_num]
+                    _t_mes_sel = st.selectbox("Mes", _t_meses_disp, key=f"{kp}_tec_mes", label_visibility="collapsed")
+                    _t_mes_num = next(k for k,v in MESES_ES_TEC.items() if v == _t_mes_sel)
+                    if st.session_state.get(f"{kp}_tec_prev_mes") != _t_mes_sel:
+                        st.session_state[f"{kp}_tec_prev_mes"] = _t_mes_sel
+                        st.session_state.pop(f"{kp}_tec_sem", None)
+                        st.rerun()
+                    df_tec_f = df_tec[df_tec["Fecha"].dt.month == _t_mes_num].copy()
+                else:
+                    df_tec_f = df_tec.copy()
+            with _tf_sem:
+                if "Semana" in df_tec_f.columns:
+                    _t_sems = sorted(df_tec_f["Semana"].dropna().unique().tolist())
+                    _t_sems_sel = st.multiselect("Semanas", _t_sems, default=_t_sems,
+                                                 key=f"{kp}_tec_sem", label_visibility="collapsed")
+                    df_tec_f = df_tec_f[df_tec_f["Semana"].isin(_t_sems_sel)].copy() if _t_sems_sel else df_tec_f.copy()
+            # ─────────────────────────────────────────────────────────────────
+            df_tec2 = df_tec_f.copy()
             df_tec2[tec_col_seg] = df_tec2[tec_col_seg].astype(str).str.strip()
             tec = groupby_comp(df_tec2, tec_col_seg, COL_COMP).sort_values("Pct_Comp", ascending=True)
             n_tec = len(tec)
