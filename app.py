@@ -371,40 +371,6 @@ def render_nps(df):
 
     with col2:
         st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
-        st.markdown('<div class="panel-title">Árbol de causas · contactados</div>', unsafe_allow_html=True)
-        st.markdown('<div class="panel-sub">Distribución por área y etapas</div>', unsafe_allow_html=True)
-        df_area = seg_apply_xf(df, kp, _col_map, exclude_dim="area")
-        df_cont_area = df_area[df_area["Contactado"] == "Contactado"].copy() if "Contactado" in df_area.columns else pd.DataFrame()
-        tab_bar, tab_sun = st.tabs(["Por área", "Por etapa 1→2→3"])
-        with tab_bar:
-            if not df_cont_area.empty and "Area" in df_cont_area.columns:
-                sel_area = seg_get_xf(kp).get("area", [])
-                ac = df_cont_area["Area"].fillna("Sin área").value_counts().reset_index()
-                ac.columns = ["Area","Casos"]
-                ac["Pct"] = (ac["Casos"]/ac["Casos"].sum()*100).round(1)
-                ac["BaseColor"] = ac["Area"].map(NPS_AREA_COLORS).fillna("#888")
-                ac["Color"] = ac.apply(lambda r: r["BaseColor"] if (not sel_area or r["Area"] in sel_area) else _hex_rgba(r["BaseColor"], 0.22), axis=1)
-                fig = go.Figure(go.Bar(x=ac["Casos"], y=ac["Area"], orientation="h",
-                    marker_color=ac["Color"].tolist(),
-                    text=ac.apply(lambda r: f"{r['Casos']}  {r['Pct']}%", axis=1),
-                    textposition="outside", textfont=dict(size=10, color=TEXT_COLOR)))
-                chart_layout(fig, height=310); fig.update_yaxes(autorange="reversed")
-                fig.update_layout(showlegend=False, margin=dict(l=8,r=80,t=14,b=8))
-                st.plotly_chart(fig, on_select="rerun", key="nps_area_bar", width="stretch", config={"displayModeBar": False})
-        with tab_sun:
-            df_cont_xf = df_xf[df_xf["Contactado"] == "Contactado"].copy() if "Contactado" in df_xf.columns else pd.DataFrame()
-            if not df_cont_xf.empty and "Etapa1" in df_cont_xf.columns:
-                ed = df_cont_xf.groupby(["Etapa1","Etapa2","Etapa3"]).size().reset_index(name="Casos").dropna(subset=["Etapa1"]).sort_values("Casos",ascending=False).head(20)
-                if not ed.empty:
-                    fig = px.sunburst(ed, path=["Etapa1","Etapa2","Etapa3"], values="Casos",
-                        color="Etapa1", color_discrete_sequence=px.colors.qualitative.Dark24)
-                    fig.update_traces(textfont_size=10)
-                    fig.update_layout(paper_bgcolor=CHART_BG, font=dict(color=TEXT_COLOR), margin=dict(l=0,r=0,t=0,b=0), height=280)
-                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-        st.markdown('</div>', unsafe_allow_html=True)
-
-    with col3:
-        st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
         st.markdown('<div class="panel-title">CR · Cliente</div>', unsafe_allow_html=True)
         if not df_xf.empty and "Contactado" in df_xf.columns:
             MESES_ES_CR = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",
@@ -463,6 +429,40 @@ def render_nps(df):
 
             st.dataframe(df_cr_tbl.style.apply(_cr_color, axis=1),
                          width="stretch", height=310, use_container_width=True, hide_index=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    with col3:
+        st.markdown(f'<div class="panel" {p_style}>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-title">Árbol de causas · contactados</div>', unsafe_allow_html=True)
+        st.markdown('<div class="panel-sub">Distribución por área y etapas</div>', unsafe_allow_html=True)
+        df_area = seg_apply_xf(df, kp, _col_map, exclude_dim="area")
+        df_cont_area = df_area[df_area["Contactado"] == "Contactado"].copy() if "Contactado" in df_area.columns else pd.DataFrame()
+        tab_bar, tab_sun = st.tabs(["Por área", "Por etapa 1→2→3"])
+        with tab_bar:
+            if not df_cont_area.empty and "Area" in df_cont_area.columns:
+                sel_area = seg_get_xf(kp).get("area", [])
+                ac = df_cont_area["Area"].fillna("Sin área").value_counts().reset_index()
+                ac.columns = ["Area","Casos"]
+                ac["Pct"] = (ac["Casos"]/ac["Casos"].sum()*100).round(1)
+                ac["BaseColor"] = ac["Area"].map(NPS_AREA_COLORS).fillna("#888")
+                ac["Color"] = ac.apply(lambda r: r["BaseColor"] if (not sel_area or r["Area"] in sel_area) else _hex_rgba(r["BaseColor"], 0.22), axis=1)
+                fig = go.Figure(go.Bar(x=ac["Casos"], y=ac["Area"], orientation="h",
+                    marker_color=ac["Color"].tolist(),
+                    text=ac.apply(lambda r: f"{r['Casos']}  {r['Pct']}%", axis=1),
+                    textposition="outside", textfont=dict(size=10, color=TEXT_COLOR)))
+                chart_layout(fig, height=310); fig.update_yaxes(autorange="reversed")
+                fig.update_layout(showlegend=False, margin=dict(l=8,r=80,t=14,b=8))
+                st.plotly_chart(fig, on_select="rerun", key="nps_area_bar", width="stretch", config={"displayModeBar": False})
+        with tab_sun:
+            df_cont_xf = df_xf[df_xf["Contactado"] == "Contactado"].copy() if "Contactado" in df_xf.columns else pd.DataFrame()
+            if not df_cont_xf.empty and "Etapa1" in df_cont_xf.columns:
+                ed = df_cont_xf.groupby(["Etapa1","Etapa2","Etapa3"]).size().reset_index(name="Casos").dropna(subset=["Etapa1"]).sort_values("Casos",ascending=False).head(20)
+                if not ed.empty:
+                    fig = px.sunburst(ed, path=["Etapa1","Etapa2","Etapa3"], values="Casos",
+                        color="Etapa1", color_discrete_sequence=px.colors.qualitative.Dark24)
+                    fig.update_traces(textfont_size=10)
+                    fig.update_layout(paper_bgcolor=CHART_BG, font=dict(color=TEXT_COLOR), margin=dict(l=0,r=0,t=0,b=0), height=280)
+                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
         st.markdown('</div>', unsafe_allow_html=True)
 
     col4, col5, col6 = st.columns([1.1, 1.3, 1.6])
