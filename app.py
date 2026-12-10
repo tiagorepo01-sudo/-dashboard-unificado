@@ -334,7 +334,7 @@ def render_nps(df):
                     "Contactado":    "color:#0F9B8E",
                     "No Contactado": "color:#C83050",
                     "Intento 3":     "color:#BA7517",
-                    "Total":         "color:#FFFFFF;font-weight:600",
+                    "Total":         "color:#111111;font-weight:600",
                 }
                 s = colors.get(row.name, "")
                 return [s] * len(row)
