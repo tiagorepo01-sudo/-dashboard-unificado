@@ -2008,8 +2008,7 @@ def load_ctrl_dir():
     # Reemplazar valores Excel N/A
     df.replace("#N/D", pd.NA, inplace=True)
     df["Fecha"] = pd.to_datetime(df["FECHA ESCALAMIENTO"], dayfirst=True, errors="coerce")
-    df = df.dropna(subset=["Fecha"])
-    df["Semana"] = df["Fecha"].dt.isocalendar().week.astype(int)
+    df["Semana"] = df["Fecha"].dt.isocalendar().week.astype("Int64")
     for col in ["ESTADO DE REVISIÓN", "AREA RESPONSABLE", "ENCARGADO", "TIPO DE ACTIVIDAD", "COMUNA", "RESPONSABLE"]:
         if col in df.columns:
             df[col] = df[col].astype(str).str.strip()
@@ -2190,12 +2189,14 @@ def render_ctrl_dir(df):
     st.markdown('<div class="panel-sub">Todos los casos según filtros aplicados</div>', unsafe_allow_html=True)
     cols_show = [c for c in ["Fecha", "ID RECLAMO", "TICKET ONNET", "COMUNA", "TIPO DE ACTIVIDAD", "DIR", "ESTADO DE REVISIÓN", "RESPONSABLE", "AREA RESPONSABLE", "ENCARGADO", "OBSERVACIÓN ACTUALIZACIÓN"] if c in df_xf.columns]
     df_show = df_xf[cols_show].copy()
-    df_show["Fecha"] = df_show["Fecha"].dt.strftime("%d/%m/%Y")
+    df_show["Fecha"] = df_show["Fecha"].dt.strftime("%d/%m/%Y").fillna("—")
     if "OBSERVACIÓN ACTUALIZACIÓN" in df_show.columns:
         df_show["OBSERVACIÓN ACTUALIZACIÓN"] = df_show["OBSERVACIÓN ACTUALIZACIÓN"].fillna("").astype(str).str[:80]
     df_show = df_show.fillna("—")
     st.dataframe(df_show, width="stretch", height=280, hide_index=True)
-    st.download_button("⬇ Exportar CSV filtrado", df_xf[cols_show].assign(Fecha=df_xf["Fecha"].dt.strftime("%d/%m/%Y")).to_csv(index=False).encode("utf-8"), "control_diario_dir_filtrado.csv", "text/csv", key="dl_ctrl_det")
+    _exp = df_xf[cols_show].copy()
+    _exp["Fecha"] = _exp["Fecha"].dt.strftime("%d/%m/%Y").fillna("—")
+    st.download_button("⬇ Exportar CSV filtrado", _exp.to_csv(index=False).encode("utf-8"), "control_diario_dir_filtrado.csv", "text/csv", key="dl_ctrl_det")
     st.markdown('</div>', unsafe_allow_html=True)
 
     st.markdown(f'<div class="dash-footer" style="border-color:{CTRL_DIR_ACCENT}"><span>Fuente: Google Sheets · Control Diario DIR · Actualización automática cada 5 min</span><span>HAINTECH · {datetime.now().strftime("%d/%m/%Y %H:%M")}</span></div>', unsafe_allow_html=True)
@@ -2557,7 +2558,7 @@ with st.sidebar:
     # ── Control Diario DIR filters ──
     elif modulo == MODULOS[5]:
         df_raw = load_ctrl_dir()
-        min_d, max_d = df_raw["Fecha"].min().date(), df_raw["Fecha"].max().date()
+        min_d, max_d = df_raw["Fecha"].dropna().min().date(), df_raw["Fecha"].dropna().max().date()
         date_range = st.date_input("Período", value=(min_d, max_d), min_value=min_d, max_value=max_d, key="ctrl_date")
         MESES_ES = {1:"Enero",2:"Febrero",3:"Marzo",4:"Abril",5:"Mayo",6:"Junio",7:"Julio",8:"Agosto",9:"Septiembre",10:"Octubre",11:"Noviembre",12:"Diciembre"}
         meses_num = sorted(df_raw["Fecha"].dt.month.dropna().unique().tolist())
@@ -2572,11 +2573,13 @@ with st.sidebar:
         area_sel = st.selectbox("Área responsable", ["Todas"] + areas_disp, key="ctrl_area")
         enc_disp = ["Todos"] + sorted(df_raw["ENCARGADO"].dropna().unique().tolist()) if "ENCARGADO" in df_raw.columns else ["Todos"]
         enc_sel = st.selectbox("Encargado", enc_disp, key="ctrl_enc")
-        start = pd.Timestamp(date_range[0]) if len(date_range) >= 1 else df_raw["Fecha"].min()
-        end   = pd.Timestamp(date_range[1]) if len(date_range) == 2 else df_raw["Fecha"].max()
-        df = df_raw[(df_raw["Fecha"] >= start) & (df_raw["Fecha"] <= end)].copy()
-        if meses_num_sel: df = df[df["Fecha"].dt.month.isin(meses_num_sel)]
-        if semanas_sel: df = df[df["Semana"].isin(semanas_sel)]
+        start = pd.Timestamp(date_range[0]) if len(date_range) >= 1 else df_raw["Fecha"].dropna().min()
+        end   = pd.Timestamp(date_range[1]) if len(date_range) == 2 else df_raw["Fecha"].dropna().max()
+        # Incluir filas sin fecha (NaT) siempre; filtrar por rango sólo las que tienen fecha
+        _date_mask = df_raw["Fecha"].isna() | ((df_raw["Fecha"] >= start) & (df_raw["Fecha"] <= end))
+        df = df_raw[_date_mask].copy()
+        if meses_num_sel: df = df[df["Fecha"].isna() | df["Fecha"].dt.month.isin(meses_num_sel)]
+        if semanas_sel: df = df[df["Semana"].isna() | df["Semana"].isin(semanas_sel)]
         if estados_sel and "ESTADO DE REVISIÓN" in df.columns: df = df[df["ESTADO DE REVISIÓN"].isin(estados_sel)]
         if area_sel != "Todas" and "AREA RESPONSABLE" in df.columns: df = df[df["AREA RESPONSABLE"] == area_sel]
         if enc_sel != "Todos" and "ENCARGADO" in df.columns: df = df[df["ENCARGADO"] == enc_sel]
